@@ -1,0 +1,125 @@
+import { GoogleGenAI } from "@google/genai";
+
+export async function generateAdImage(
+  base64Image: string, 
+  style: string, 
+  customPrompt: string, 
+  template: string, 
+  aspectRatio: "1:1" | "9:16" | "16:9" = "1:1",
+  seed?: number,
+  globalContext?: string,
+  includeText?: boolean,
+  model: string = 'gemini-2.5-flash-image'
+) {
+  const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY || "" });
+  
+  let templateInstruction = "";
+  switch (template) {
+    case 'hero':
+      templateInstruction = "SECCIÓN HERO: Composición de alto impacto. El producto debe ser el héroe central, brillante y atractivo. Crea una atmósfera que combine el problema y la solución. Deja espacio para un título grande, subtítulo, precio y un botón de CTA.";
+      break;
+    case 'pain':
+      templateInstruction = "IDENTIFICACIÓN DEL DOLOR: Escena emocional que refleja el problema principal que resuelve el producto. El producto aparece como la luz al final del túnel. Composición pensada para bullets de texto emocionales.";
+      break;
+    case 'solution':
+      templateInstruction = "PRESENTACIÓN DE LA SOLUCIÓN: El producto en un entorno limpio y explicativo. Muestra el producto de forma clara y amigable. Espacio para 3-5 beneficios clave.";
+      break;
+    case 'benefits':
+      templateInstruction = "BENEFICIOS PROFUNDOS: Escena de transformación. Muestra el resultado positivo y la tranquilidad en la vida del cliente tras usar el producto. Enfoque en beneficios prácticos y emocionales.";
+      break;
+    case 'social':
+      templateInstruction = "PRUEBA SOCIAL: Escena auténtica de estilo de vida. Personas reales interactuando con el producto con satisfacción. Espacio para testimonios, estrellas de calificación y fotos de 'manos reales'.";
+      break;
+    case 'demo':
+      templateInstruction = "DEMOSTRACIÓN / CÓMO SE USA: Composición secuencial o clara que sugiera simplicidad. El producto en acción siendo usado fácilmente. Espacio para pasos 1, 2 y 3.";
+      break;
+    case 'objections':
+      templateInstruction = "MANEJO DE OBJECIONES: Escena que transmite seguridad y confianza. Enfoque en garantías, sellos de calidad y el concepto de 'Pago Contra Entrega'. Espacio para bloques de confianza.";
+      break;
+    case 'offer':
+      templateInstruction = "OFERTA IRRESISTIBLE: Composición agresiva y atractiva. El producto rodeado de elementos que sugieran descuento, combos o regalos adicionales. Espacio para precios 'Antes vs Hoy'.";
+      break;
+    case 'cta':
+      templateInstruction = "LLAMADO A LA ACCIÓN FUERTE: Escena de urgencia. El producto listo para ser enviado. Enfoque en 'Unidades Limitadas' y 'Envío Rápido'. Espacio para un botón de acción dominante.";
+      break;
+    case 'trust':
+      templateInstruction = "SECCIÓN FINAL DE CONFIANZA: Composición institucional y segura. Sellos visuales de soporte, garantía y políticas claras. El producto como respaldo de una marca seria.";
+      break;
+    default:
+      templateInstruction = "Composición publicitaria estándar, equilibrada y profesional.";
+  }
+
+  const textRule = includeText 
+    ? "INCLUYE TEXTOS PROFESIONALES: Agrega títulos, subtítulos, precios en COP y botones de CTA de nivel profesional en español, siguiendo la estructura de marketing solicitada. Usa tipografías modernas y legibles."
+    : "NO incluyas ningún tipo de texto, letras, números o logotipos. La imagen debe estar limpia para edición posterior.";
+
+  const prompt = `
+    GENERA UNA IMAGEN PUBLICITARIA DE ALTA CALIDAD siguiendo estas especificaciones:
+    
+    1. CONTEXTO VISUAL (ADN): ${globalContext || "Ambiente de estudio profesional"}.
+    2. ESTRUCTURA DE MARKETING: ${templateInstruction}
+    3. ESTILO: ${style}.
+    4. DETALLES: ${customPrompt}.
+    5. FORMATO: ${aspectRatio === '9:16' ? 'Story Vertical (9:16)' : aspectRatio === '16:9' ? 'Post Horizontal (16:9)' : 'Post Cuadrado (1:1)'}.
+    
+    REGLAS OBLIGATORIAS:
+    - MANTENER LA FIDELIDAD DEL PRODUCTO ORIGINAL.
+    - ${textRule}
+    - Consistencia total en paleta de colores e iluminación con el ADN visual.
+    - Calidad fotográfica 8k, estilo cinematográfico, iluminación de estudio.
+    - DEBES DEVOLVER UNA IMAGEN COMO RESULTADO.
+  `;
+
+  if (model === 'imagen-4.0-generate-001') {
+    const response = await ai.models.generateImages({
+      model: model,
+      prompt: prompt,
+      config: {
+        numberOfImages: 1,
+        aspectRatio: aspectRatio === '9:16' ? '9:16' : aspectRatio === '16:9' ? '16:9' : '1:1',
+      },
+    });
+    const base64EncodeString = response.generatedImages[0].image.imageBytes;
+    return `data:image/png;base64,${base64EncodeString}`;
+  }
+
+  const response = await ai.models.generateContent({
+    model: model,
+    contents: {
+      parts: [
+        {
+          inlineData: {
+            data: base64Image.split(',')[1],
+            mimeType: 'image/png',
+          },
+        },
+        {
+          text: prompt,
+        },
+      ],
+    },
+    config: {
+      seed: seed,
+      imageConfig: {
+        aspectRatio: aspectRatio,
+      }
+    }
+  });
+
+  const candidate = response.candidates?.[0];
+  if (!candidate) throw new Error("El modelo no devolvió ninguna respuesta.");
+
+  for (const part of candidate.content?.parts || []) {
+    if (part.inlineData) {
+      return `data:image/png;base64,${part.inlineData.data}`;
+    }
+    if (part.text) {
+      console.warn("El modelo devolvió texto en lugar de una imagen:", part.text);
+      if (part.text.toLowerCase().includes("seguridad") || part.text.toLowerCase().includes("política")) {
+        throw new Error("La generación fue bloqueada por filtros de seguridad. Intenta con un prompt menos descriptivo de personas.");
+      }
+    }
+  }
+  
+  throw new Error("El modelo no generó una imagen. Esto puede deberse a un prompt demasiado complejo o restricciones del modelo.");
+}
